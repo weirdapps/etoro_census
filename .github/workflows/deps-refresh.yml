@@ -8,7 +8,7 @@ permissions:
   pull-requests: write
 jobs:
   refresh:
-    uses: weirdapps/shared-workflows/.github/workflows/deps-refresh.yml@66658bc1c4962fd23197e31ce96c9dc3ebf60918  # main
+    uses: weirdapps/shared-workflows/.github/workflows/deps-refresh.yml@6d9bb2b1ac4000e381cc841154b4250efadd405f  # main
     with:
       node_version: '22'
       # Node 22 ships npm 10.x, whose Arborist crashes on some dependency
