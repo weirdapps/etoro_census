@@ -129,7 +129,7 @@ Create `.env.local` (see `.env.local.example`):
 ETORO_API_KEY=your_api_key_here
 ETORO_USER_KEY=your_user_key_here
 # Optional overrides
-# ETORO_API_BASE_URL=https://www.etoro.com/api/public
+# ETORO_API_BASE_URL=https://public-api.etoro.com/api
 # API_SECRET_KEY=some_shared_secret
 ```
 
@@ -187,7 +187,7 @@ Environment variables read by the code:
 | ----------------------------------------------------------- | ----------------------------- | -------- | ------------------------------------------------------------------------ |
 | `ETORO_API_KEY`                                             | `src/lib/etoro-api-config.ts` | Yes      | eToro API key header (`X-API-KEY`)                                       |
 | `ETORO_USER_KEY`                                            | `src/lib/etoro-api-config.ts` | Yes      | eToro user key header (`X-USER-KEY`)                                     |
-| `ETORO_API_BASE_URL`                                        | `src/lib/etoro-api-config.ts` | No       | Defaults to `https://www.etoro.com/api/public`                           |
+| `ETORO_API_BASE_URL`                                        | `src/lib/etoro-api-config.ts` | No       | Defaults to `https://public-api.etoro.com/api`                           |
 | `API_SECRET_KEY`                                            | `src/lib/auth.ts`             | No       | If set, `/api/optimized-report` requires `X-API-KEY` on inbound requests |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `src/lib/supabase/client.ts`  | No       | Enable the optional Supabase historical sync scripts                     |
 | `PORT`                                                      | `package.json` (`start`)      | No       | Production port for `npm start` (default 3000; dev is 3600)              |

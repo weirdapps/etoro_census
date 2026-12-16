@@ -26,7 +26,7 @@ against any other source.
 
 ## Where it comes from
 
-Every field is read from eToro's public API at `www.etoro.com/api/public/v1`,
+Every field is read from eToro's public API at `public-api.etoro.com/api/v1`,
 which serves the same information eToro displays on each investor's public
 profile page. Popular Investor is an opt-in programme: participants publish
 these metrics deliberately, because attracting copiers is the point of it.
