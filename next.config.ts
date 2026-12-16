@@ -10,7 +10,7 @@ const securityHeaders = [
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' https://etoro-cdn.etorostatic.com https://ui-avatars.com data: blob:",
       "font-src 'self' data:",
-      "connect-src 'self' https://www.etoro.com",
+      "connect-src 'self' https://www.etoro.com https://public-api.etoro.com",
       "frame-src 'self' https://weirdapps.github.io",
       "frame-ancestors 'none'",
       "base-uri 'self'",
