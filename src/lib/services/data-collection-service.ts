@@ -106,9 +106,9 @@ export class DataCollectionService {
     investors.sort((a, b) => b.copiers - a.copiers);
     updateProgress(10, `Found ${investors.length} investors, sorted by copiers`);
 
-    // Step 2: Fetch portfolios and trade info together. eToro gives portfolio/live and
-    // tradeinfo a dedicated 60/min quota each, so running the two phases side by side halves
-    // the time without either one spending the other's budget.
+    // Step 2: Fetch portfolios and trade info together. Both draw on the one 'user-info'
+    // pool (Cloudflare counts them together, see etoro-api-config.ts), which interleaves
+    // them: the total time is the same as one after the other, about 55 minutes for 1500.
     updateProgress(15, 'Fetching all investor portfolios and trade info...');
     const [investorsWithPortfolios, tradeInfoByUser] = await Promise.all([
       this.fetchAllPortfolios(investors, (progress, message) => {

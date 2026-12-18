@@ -8,22 +8,23 @@ import {
   resetRateLimiters,
 } from '../etoro-api-config';
 
-// eToro's published limits (openapi v1.471.0, public-api.etoro.com, read 2026-12-18):
-// portfolio/live and tradeinfo 60/60s each, DEDICATED; market-data 120/60s shared;
-// everything without a dedicated limit shares the default 60/60s quota. The old host did
-// not enforce them; the new one does, and 30% of the 2026-12-17/18 portfolio calls failed.
+// Two limits sit in front of public-api.etoro.com (measured 2026-12-18):
+// - eToro's own, per endpoint: portfolio/live and tradeinfo 60/60s each, market-data 120/60s.
+// - Cloudflare's, on /user-info/: about 70 calls a minute across portfolio/live AND
+//   tradeinfo together, answered with error 1015 and Retry-After 60. That one binds first,
+//   and it stalled the 2026-12-18 census for 60 s after every ~30 calls of each kind.
 
 const portfolioUrl = (u: string) => API_ENDPOINTS.USER_PORTFOLIO_LIVE.replace('{username}', u);
 const tradeInfoUrl = (u: string) => `${API_ENDPOINTS.USER_TRADE_INFO.replace('{username}', u)}?period=CurrYear`;
 
 describe('a request is paced by the eToro quota it is charged to', () => {
   it('names the pool each endpoint draws on', () => {
-    expect(rateLimitPoolFor(portfolioUrl('alice'))).toBe('portfolio-live');
-    expect(rateLimitPoolFor(tradeInfoUrl('alice'))).toBe('tradeinfo');
+    expect(rateLimitPoolFor(portfolioUrl('alice'))).toBe('user-info');
+    expect(rateLimitPoolFor(tradeInfoUrl('alice'))).toBe('user-info');
+    expect(rateLimitPoolFor(`${API_ENDPOINTS.USER_INFO}?usernames=a,b`)).toBe('user-info');
+    expect(rateLimitPoolFor(API_ENDPOINTS.USER_INFO_SEARCH)).toBe('user-info');
     expect(rateLimitPoolFor(`${API_ENDPOINTS.INSTRUMENTS}?instrumentIds=1,2`)).toBe('market-data');
     expect(rateLimitPoolFor(API_ENDPOINTS.INSTRUMENT_CLOSING_PRICES)).toBe('market-data');
-    expect(rateLimitPoolFor(`${API_ENDPOINTS.USER_INFO}?usernames=a,b`)).toBe('default');
-    expect(rateLimitPoolFor(API_ENDPOINTS.USER_INFO_SEARCH)).toBe('default');
     expect(rateLimitPoolFor(`${API_ENDPOINTS.USER_FEED}/alice`)).toBe('default');
   });
 });
@@ -63,13 +64,27 @@ describe('fetchFromEtoroApi pacing', () => {
     expect(times[2] - times[1]).toBeGreaterThanOrEqual(1050);
   }, 10000);
 
-  it('does not make one dedicated pool wait for another', async () => {
+  it('paces portfolio and trade info calls together, because Cloudflare counts them together', async () => {
     global.fetch = okFetch();
 
     await Promise.all([
       fetchFromEtoroApi(portfolioUrl('a')),
       fetchFromEtoroApi(tradeInfoUrl('a')),
+      fetchFromEtoroApi(portfolioUrl('b')),
+    ]);
+
+    const times = sentAt.map((s) => s.t).sort((x, y) => x - y);
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(1050);
+    expect(times[2] - times[1]).toBeGreaterThanOrEqual(1050);
+  }, 10000);
+
+  it('does not make one pool wait for another', async () => {
+    global.fetch = okFetch();
+
+    await Promise.all([
+      fetchFromEtoroApi(portfolioUrl('a')),
       fetchFromEtoroApi(API_ENDPOINTS.INSTRUMENTS),
+      fetchFromEtoroApi(`${API_ENDPOINTS.USER_FEED}/a`),
     ]);
 
     const times = sentAt.map((s) => s.t);
