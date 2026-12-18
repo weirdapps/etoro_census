@@ -56,34 +56,34 @@ export const getApiRequestOptions = (method = 'GET') => {
 };
 
 /**
- * eToro's rate-limit pools, as the API spec publishes them (openapi v1.471.0 for
- * public-api.etoro.com, read 2026-12-18). Each endpoint declares a "Rate limit:" line:
+ * The rate-limit pools a request is paced by. Two limits sit in front of
+ * public-api.etoro.com, and the census must stay under both:
  *
- *   portfolio-live  GET /v1/user-info/people/{u}/portfolio/live   60 / 60s, DEDICATED
- *   tradeinfo       GET /v1/user-info/people/{u}/tradeinfo        60 / 60s, DEDICATED
- *   market-data     GET /v1/market-data/...                       120 / 60s, shared
- *   default         every endpoint with no dedicated limit         60 / 60s, shared
+ *   eToro's own, per endpoint (RateLimit-* headers; openapi v1.471.0):
+ *     portfolio/live 60/60s and tradeinfo 60/60s, each its own bucket; market-data 120/60s.
+ *   Cloudflare's, on /user-info/ (error 1015, Retry-After 60, measured 2026-12-18):
+ *     about 70 calls a minute across portfolio/live AND tradeinfo together. A burst of both
+ *     at 55 a minute each was blocked at call 36 of each, while eToro's own headers still
+ *     showed 25-29 calls left. Market-data calls at 110 a minute were never blocked.
  *
- * The old host (www.etoro.com/api/public) did not enforce these; the new host does. On
- * 2026-12-17 and 18 the census sent ~75-100 portfolio calls a minute, ~30% came back
- * rejected, and the run timed out in its recovery pass.
+ * Cloudflare's is the one that binds, so every /user-info/ call shares one pool. The
+ * 2026-12-18 run paced the two endpoints separately and lost 60 s after every ~30 calls of
+ * each: 83 minutes of collection against a 90-minute curl timeout.
  *
- * We pace below the published figure (55 and 110 a minute) so clock skew and the window
- * alignment on eToro's side cannot tip us over.
+ * We pace below the limit (55 and 110 a minute) so clock skew and window alignment on the
+ * other side cannot tip us over.
  */
-export type RateLimitPool = 'portfolio-live' | 'tradeinfo' | 'market-data' | 'default';
+export type RateLimitPool = 'user-info' | 'market-data' | 'default';
 
 const POOL_REQUESTS_PER_MINUTE: Record<RateLimitPool, number> = {
-  'portfolio-live': 55,
-  tradeinfo: 55,
+  'user-info': 55,
   'market-data': 110,
   default: 55,
 };
 
 export function rateLimitPoolFor(url: string): RateLimitPool {
   const path = url.split('?')[0];
-  if (/\/user-info\/people\/[^/]+\/portfolio\/live$/.test(path)) return 'portfolio-live';
-  if (/\/user-info\/people\/[^/]+\/tradeinfo$/.test(path)) return 'tradeinfo';
+  if (path.includes('/user-info/')) return 'user-info';
   if (path.includes('/market-data/')) return 'market-data';
   return 'default';
 }
@@ -122,8 +122,7 @@ class PacedPool {
 }
 
 const pools: Record<RateLimitPool, PacedPool> = {
-  'portfolio-live': new PacedPool(60000 / POOL_REQUESTS_PER_MINUTE['portfolio-live']),
-  tradeinfo: new PacedPool(60000 / POOL_REQUESTS_PER_MINUTE.tradeinfo),
+  'user-info': new PacedPool(60000 / POOL_REQUESTS_PER_MINUTE['user-info']),
   'market-data': new PacedPool(60000 / POOL_REQUESTS_PER_MINUTE['market-data']),
   default: new PacedPool(60000 / POOL_REQUESTS_PER_MINUTE.default),
 };
