@@ -106,21 +106,23 @@ export class DataCollectionService {
     investors.sort((a, b) => b.copiers - a.copiers);
     updateProgress(10, `Found ${investors.length} investors, sorted by copiers`);
 
-    // Step 2: Fetch all portfolios with comprehensive error handling
-    updateProgress(15, 'Fetching all investor portfolios...');
-    const investorsWithPortfolios = await this.fetchAllPortfolios(investors, (progress, message) => {
-      const scaledProgress = 15 + (progress * 35 / 100); // 15-50% range
-      updateProgress(Math.round(scaledProgress), message);
-    });
-
-    // Reset circuit breaker between phases to prevent cascading failures
-    resetCircuitBreaker();
-
-    // Step 2.5: Fetch all trade info with comprehensive error handling
-    updateProgress(50, 'Fetching all investor trade info...');
-    const investorsWithTradeInfo = await this.fetchAllTradeInfo(investorsWithPortfolios, period, (progress, message) => {
-      const scaledProgress = 50 + (progress * 15 / 100); // 50-65% range
-      updateProgress(Math.round(scaledProgress), message);
+    // Step 2: Fetch portfolios and trade info together. eToro gives portfolio/live and
+    // tradeinfo a dedicated 60/min quota each, so running the two phases side by side halves
+    // the time without either one spending the other's budget.
+    updateProgress(15, 'Fetching all investor portfolios and trade info...');
+    const [investorsWithPortfolios, tradeInfoByUser] = await Promise.all([
+      this.fetchAllPortfolios(investors, (progress, message) => {
+        const scaledProgress = 15 + (progress * 35 / 100); // 15-50% range
+        updateProgress(Math.round(scaledProgress), message);
+      }),
+      this.fetchAllTradeInfo(investors, period, (progress, message) => {
+        const scaledProgress = 50 + (progress * 15 / 100); // 50-65% range
+        updateProgress(Math.round(scaledProgress), message);
+      }),
+    ]);
+    const investorsWithTradeInfo: CollectedInvestorData[] = investorsWithPortfolios.map((investor) => {
+      const { tradeInfo, error } = tradeInfoByUser.get(investor.userName) ?? { tradeInfo: null };
+      return { ...investor, tradeInfo, ...(error && { tradeInfoError: error }) };
     });
 
     // Step 3: Extract all unique instruments from portfolios
@@ -236,11 +238,11 @@ export class DataCollectionService {
   }
 
   private async fetchAllTradeInfo(
-    investors: CollectedInvestorData[],
+    investors: PopularInvestor[],
     period: PeriodType,
     onProgress?: ProgressCallback
-  ): Promise<CollectedInvestorData[]> {
-    const results = await batchFetch<CollectedInvestorData, UserTradeInfo>(
+  ): Promise<Map<string, { tradeInfo: UserTradeInfo | null; error?: string }>> {
+    const results = await batchFetch<PopularInvestor, UserTradeInfo>(
       investors,
       {
         name: 'trade info',
@@ -249,11 +251,12 @@ export class DataCollectionService {
       onProgress
     );
 
-    return results.map(({ item: investor, result: tradeInfo, error }) => ({
-      ...investor,
-      tradeInfo,
-      ...(error && { tradeInfoError: error }),
-    }));
+    return new Map(
+      results.map(({ item: investor, result: tradeInfo, error }) => [
+        investor.userName,
+        { tradeInfo, ...(error && { error }) },
+      ])
+    );
   }
 
   private extractUniqueInstruments(investors: CollectedInvestorData[]): number[] {

@@ -56,41 +56,91 @@ export const getApiRequestOptions = (method = 'GET') => {
 };
 
 /**
- * Rate limiter that enforces minimum intervals between API requests.
- * Encapsulates state to avoid global mutability and improve testability.
+ * eToro's rate-limit pools, as the API spec publishes them (openapi v1.471.0 for
+ * public-api.etoro.com, read 2026-12-18). Each endpoint declares a "Rate limit:" line:
+ *
+ *   portfolio-live  GET /v1/user-info/people/{u}/portfolio/live   60 / 60s, DEDICATED
+ *   tradeinfo       GET /v1/user-info/people/{u}/tradeinfo        60 / 60s, DEDICATED
+ *   market-data     GET /v1/market-data/...                       120 / 60s, shared
+ *   default         every endpoint with no dedicated limit         60 / 60s, shared
+ *
+ * The old host (www.etoro.com/api/public) did not enforce these; the new host does. On
+ * 2026-12-17 and 18 the census sent ~75-100 portfolio calls a minute, ~30% came back
+ * rejected, and the run timed out in its recovery pass.
+ *
+ * We pace below the published figure (55 and 110 a minute) so clock skew and the window
+ * alignment on eToro's side cannot tip us over.
  */
-class RateLimiter {
-  private lastRequestTime = 0;
-  private readonly minInterval: number;
+export type RateLimitPool = 'portfolio-live' | 'tradeinfo' | 'market-data' | 'default';
 
-  constructor(minIntervalMs = 1000) {
-    this.minInterval = minIntervalMs;
-  }
+const POOL_REQUESTS_PER_MINUTE: Record<RateLimitPool, number> = {
+  'portfolio-live': 55,
+  tradeinfo: 55,
+  'market-data': 110,
+  default: 55,
+};
 
-  async waitIfNeeded(): Promise<void> {
+export function rateLimitPoolFor(url: string): RateLimitPool {
+  const path = url.split('?')[0];
+  if (/\/user-info\/people\/[^/]+\/portfolio\/live$/.test(path)) return 'portfolio-live';
+  if (/\/user-info\/people\/[^/]+\/tradeinfo$/.test(path)) return 'tradeinfo';
+  if (path.includes('/market-data/')) return 'market-data';
+  return 'default';
+}
+
+/**
+ * Spaces requests evenly: one every `intervalMs`, which keeps any 60-second window, sliding
+ * or fixed, under the pool's budget.
+ *
+ * The slot is RESERVED synchronously before the wait, so concurrent callers queue behind one
+ * another. The limiter this replaces read the last request time, awaited, then wrote it, so
+ * the batch fetcher's three concurrent calls all saw the same timestamp and fired together.
+ */
+class PacedPool {
+  private nextSlot = 0;
+
+  constructor(private readonly intervalMs: number) {}
+
+  async acquire(): Promise<void> {
     const now = Date.now();
-    const timeSinceLastRequest = now - this.lastRequestTime;
-
-    if (timeSinceLastRequest < this.minInterval) {
-      const waitTime = this.minInterval - timeSinceLastRequest;
-      logger.debug('Rate limiting', { waitTimeMs: waitTime });
-      await new Promise((resolve) => setTimeout(resolve, waitTime));
+    const slot = Math.max(now, this.nextSlot);
+    this.nextSlot = slot + this.intervalMs;
+    if (slot > now) {
+      logger.debug('Rate limiting', { waitTimeMs: slot - now });
+      await new Promise((resolve) => setTimeout(resolve, slot - now));
     }
-
-    this.lastRequestTime = Date.now();
   }
 
-  penalize(extraDelayMs: number): void {
-    this.lastRequestTime = Date.now() + extraDelayMs;
+  /** eToro said 429: send nothing more from this pool until it says we may. */
+  holdFor(ms: number): void {
+    this.nextSlot = Math.max(this.nextSlot, Date.now() + ms);
   }
 
   reset(): void {
-    this.lastRequestTime = 0;
+    this.nextSlot = 0;
   }
 }
 
-// Global rate limiter instance
-const rateLimiter = new RateLimiter();
+const pools: Record<RateLimitPool, PacedPool> = {
+  'portfolio-live': new PacedPool(60000 / POOL_REQUESTS_PER_MINUTE['portfolio-live']),
+  tradeinfo: new PacedPool(60000 / POOL_REQUESTS_PER_MINUTE.tradeinfo),
+  'market-data': new PacedPool(60000 / POOL_REQUESTS_PER_MINUTE['market-data']),
+  default: new PacedPool(60000 / POOL_REQUESTS_PER_MINUTE.default),
+};
+
+/** Retry-After in seconds, as eToro sends it; 5s when absent or unreadable. */
+function retryAfterMs(response: Response): number {
+  const raw = response.headers?.get?.('retry-after');
+  const seconds = raw == null ? NaN : Number(raw);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 5000;
+}
+
+/** A 429 is the API asking us to slow down, not the API failing. */
+class RateLimitedError extends Error {}
+
+export function resetRateLimiters(): void {
+  for (const pool of Object.values(pools)) pool.reset();
+}
 
 /**
  * Circuit breaker state for the eToro API.
@@ -139,7 +189,9 @@ class CircuitBreaker {
       this.onSuccess();
       return result;
     } catch (error) {
-      this.onFailure();
+      // Backpressure is not a fault: counting 429s here opened the breaker, and every call in
+      // the next minute then failed without reaching eToro.
+      if (!(error instanceof RateLimitedError)) this.onFailure();
       throw error;
     }
   }
@@ -198,8 +250,8 @@ export async function fetchFromEtoroApi<T>(
 ): Promise<T> {
   // Use circuit breaker to prevent cascading failures
   return circuitBreaker.call(async () => {
-    // Enforce rate limiting
-    await rateLimiter.waitIfNeeded();
+    const pool = pools[rateLimitPoolFor(endpoint)];
+    await pool.acquire();
     
     const requestOptions = {
       ...getApiRequestOptions(),
@@ -230,10 +282,11 @@ export async function fetchFromEtoroApi<T>(
       const errorText = await response.text().catch(() => 'Unknown error');
       logger.error('API request failed', { status: response.status, errorText });
 
-      // If we get 429, wait longer before next request
       if (response.status === 429) {
-        logger.warn('Rate limited by API, forcing 5s delay');
-        rateLimiter.penalize(5000);
+        const holdMs = retryAfterMs(response);
+        logger.warn('Rate limited by API, holding the pool', { pool: rateLimitPoolFor(endpoint), holdMs });
+        pool.holdFor(holdMs);
+        throw new RateLimitedError(`eToro API request failed: ${response.status}`);
       }
 
       throw new Error(`eToro API request failed: ${response.status}`);
