@@ -9,6 +9,7 @@ import {
   formatPercentage,
   formatNumber,
   findTopCopierChanges,
+  boldTopN,
   createInstrumentMap,
   getAssetInfo,
   getPortfolioCoverage,
@@ -176,7 +177,7 @@ function generateWeeklyPost(): void {
 
   if (gainers.length > 0) {
     console.log('');
-    console.log('🚀 𝗧𝗼𝗽 𝟱 𝗚𝗮𝗶𝗻𝗲𝗿𝘀:');
+    console.log(`🚀 ${boldTopN(gainers.length)} 𝗚𝗮𝗶𝗻𝗲𝗿𝘀:`);
     gainers.forEach((change, i) => {
       const name = change.investor.fullName || change.investor.userName;
       console.log(`${i+1}. ${name} (@${change.investor.userName}): (${formatNumber(change.investor.copiers)} +${change.change})`);
@@ -185,7 +186,7 @@ function generateWeeklyPost(): void {
 
   if (losers.length > 0) {
     console.log('');
-    console.log('📉 𝗧𝗼𝗽 𝟱 𝗟𝗼𝘀𝗲𝗿𝘀:');
+    console.log(`📉 ${boldTopN(losers.length)} 𝗟𝗼𝘀𝗲𝗿𝘀:`);
     losers.forEach((change, i) => {
       const name = change.investor.fullName || change.investor.userName;
       console.log(`${i+1}. ${name} (@${change.investor.userName}): (${formatNumber(change.investor.copiers)} -${Math.abs(change.change)})`);

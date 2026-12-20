@@ -539,6 +539,21 @@ export function formatPercentage(value: number, decimals: number = 1): string {
 }
 
 /**
+ * Mathematical sans-serif bold digits, the face the post headers use.
+ */
+const BOLD_DIGITS = ['𝟬', '𝟭', '𝟮', '𝟯', '𝟰', '𝟱', '𝟲', '𝟳', '𝟴', '𝟵'];
+
+/**
+ * The bold "Top N" a list header carries, N being the rows actually listed.
+ * A fixed "Top 5" over a shorter list read as a missing row: the 2026-12-19
+ * weekly census showed four gainers under "Top 5 Gainers" and was blocked.
+ */
+export function boldTopN(count: number): string {
+  const digits = String(count).split('').map(d => BOLD_DIGITS[Number(d)]).join('');
+  return `𝗧𝗼𝗽 ${digits}`;
+}
+
+/**
  * Formats a number with commas
  */
 export function formatNumber(value: number): string {
@@ -592,6 +607,7 @@ export default {
   formatDate,
   formatPercentage,
   formatNumber,
+  boldTopN,
   saveAnalysisResult,
   ensureOutputDirectory
 };
