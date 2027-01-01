@@ -60,7 +60,12 @@ fi
 
 # Check if data-archive branch exists on remote
 log "Checking for data-archive branch on GitHub..."
-if ! git ls-remote --heads origin data-archive | grep -q data-archive; then
+# A failed ls-remote (no network, DNS down) is not a missing branch: say which one it was.
+if ! heads=$(git ls-remote --heads origin data-archive); then
+    log_error "could not reach GitHub (git ls-remote failed); the next scheduled run retries"
+    exit 1
+fi
+if ! printf '%s\n' "$heads" | grep -q data-archive; then
     log_error "data-archive branch not found on GitHub!"
     log_error "Please run the 'setup-data-archive' workflow first"
     exit 1
